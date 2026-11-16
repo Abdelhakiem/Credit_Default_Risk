@@ -1,154 +1,74 @@
 # Credit Default Risk
 
-A CatBoost pipeline that estimates the probability of default (`TARGET = 1`) for Credit applications. The repository covers data preparation, feature engineering, final model training, MLflow registration, evaluation, and single or batch inference from engineered features.
+This project estimates credit default probability with CatBoost. Its FastAPI service loads a trained model at startup and scores one applicant from 60 engineered features. The repository also contains data preparation, feature engineering, training, MLflow registration, and tests. The example request below uses synthetic values to show the input format.
 
-Contents
+## Three commands to a prediction
 
-- [Quick start](#quick-start)
-- [Predict from a saved model](#predict-from-a-saved-model)
-- [Configuration](#configuration)
-- [ML system and stages](#ml-system-and-stages)
-- [Project structure](#project-structure)
-- [Development checks](#development-checks)
-
-## Quick start
-
-Run these commands from the repository root. Install [uv](https://docs.astral.sh/uv/) and use Python 3.12 (`.python-version` records the project version).
+With Docker installed, run these commands in a terminal. The published image includes the model bundle, so no repository clone or training run is needed.
 
 ```bash
-uv sync --extra dev
+docker pull abdelhakiem/credit-default-risk-api:0.1.0
 ```
-
-Prepare the stratified train/test split, then engineer features:
 
 ```bash
-uv run python -m credit_default_risk.data
-uv run python -m credit_default_risk.features
+docker run --rm -d --name credit-default-risk-api -p 8000:8000 abdelhakiem/credit-default-risk-api:0.1.0
 ```
-
-The first command writes `data/interim/train.parquet` and `test.parquet`. The second writes their feature-engineered counterparts to `data/processed/`. The default split is 85% train and 15% test with seed 42. Both commands emit JSON logs.
-
-Training needs a running MLflow server because the existing experiment uses `mlflow-artifacts:/` for artifact storage. In a separate terminal, from the repository root, start the server against the project database and artifact directory:
 
 ```bash
-uv run mlflow server \
-  --backend-store-uri "sqlite:///$(pwd)/mlflow.db" \
-  --artifacts-destination "$(pwd)/mlartifacts" \
-  --host 127.0.0.1 --port 5000
+curl --retry 10 --retry-connrefused --retry-delay 2 -sS http://localhost:8000/predict -H 'Content-Type: application/json' --data-binary @- <<'JSON'
+{"features":{
+  "NAME_CONTRACT_TYPE":"Cash loans","CODE_GENDER":"F","FLAG_OWN_CAR":0,"FLAG_OWN_REALTY":1,
+  "CNT_CHILDREN":1,"AMT_ANNUITY":25000,"AMT_GOODS_PRICE":450000,
+  "NAME_TYPE_SUITE":"Unaccompanied","NAME_EDUCATION_TYPE":"Secondary / secondary special",
+  "NAME_FAMILY_STATUS":"Married","NAME_HOUSING_TYPE":"House / apartment",
+  "REGION_POPULATION_RELATIVE":0.018,"DAYS_REGISTRATION":-5000,"DAYS_ID_PUBLISH":-2000,
+  "OWN_CAR_AGE":null,"FLAG_WORK_PHONE":0,"FLAG_CONT_MOBILE":1,"FLAG_PHONE":1,"FLAG_EMAIL":0,
+  "OCCUPATION_TYPE":"Laborers","CNT_FAM_MEMBERS":3,"REGION_RATING_CLIENT_W_CITY":2,
+  "REG_REGION_NOT_WORK_REGION":0,"REG_CITY_NOT_LIVE_CITY":0,"LIVE_CITY_NOT_WORK_CITY":0,
+  "ORGANIZATION_TYPE":"Business Entity Type 3","EXT_SOURCE_1":0.5,"EXT_SOURCE_2":0.6,
+  "EXT_SOURCE_3":0.4,"APARTMENTS_MEDI":0.1,"BASEMENTAREA_MEDI":0.05,
+  "COMMONAREA_MEDI":0.02,"FLOORSMAX_MEDI":0.2,"FLOORSMIN_MEDI":0.1,
+  "NONLIVINGAPARTMENTS_MEDI":0,"DEF_30_CNT_SOCIAL_CIRCLE":0,
+  "OBS_60_CNT_SOCIAL_CIRCLE":0,"AMT_REQ_CREDIT_BUREAU_HOUR":0,
+  "AMT_REQ_CREDIT_BUREAU_WEEK":0,"AMT_REQ_CREDIT_BUREAU_MON":0,
+  "AMT_REQ_CREDIT_BUREAU_QRT":0,"AMT_REQ_CREDIT_BUREAU_YEAR":1,
+  "NUM_DOCUMENTS":1,"BUREAU_NUM_CREDITS":2,"BUREAU_ACTIVE_CREDIT_COUNT":1,
+  "PREV_APPROVED_COUNT":1,"PREV_APPROVED_REQUESTED_AMT_SUM":200000,
+  "PREV_APPROVED_GRANTED_AMT_SUM":180000,"PREV_APPROVED_REQUESTED_AMT_MEAN":200000,
+  "PREV_APPROVED_REQUESTED_TO_GRANTED_RATIO_MEAN":1.11,"PREV_APPROVAL_RATE":1,
+  "CREDIT_CARD_AVG_UTILIZATION":0.25,"CREDIT_CARD_AVG_BALANCE":5000,
+  "INSTALLMENT_LATE_PAYMENT_RATE":0,"AGE_YEARS":35,"EMPLOYMENT_YEARS":5,
+  "CREDIT_TO_INCOME_RATIO":2,"ANNUITY_TO_INCOME_RATIO":0.12,
+  "GOODS_TO_CREDIT_RATIO":0.9,"CREDIT_TO_ANNUITY_RATIO":18
+}}
+JSON
 ```
 
-Then run training in the first terminal:
+The response includes `default_probability` between 0 and 1, `model_version`, `review_flag`, and `decision_threshold`. The last two are currently `null` because no decision threshold is configured. The API expects engineered features, not raw application or history rows. Stop the container with `docker stop credit-default-risk-api`.
 
-```bash
-uv run python -m credit_default_risk.train
-```
-
-`train.py` reads the processed splits, selects the 60 final features, and reconstructs CatBoost parameters from the configured winning MLflow run. If that run is unavailable or invalid, it logs a warning and uses the configured default parameters. It evaluates on the held-out test set, writes `model.cbm`, `model.pkl`, `manifest.json`, `evaluation.json`, and `registration.json` under `artifacts/catboost_final/`, and registers a new version of `credit-default-risk-catboost` in MLflow. Training does **not** move the `champion` alias; promotion is a separate decision. The current training manifest has no review threshold, so inference returns a probability without a review decision.
-
-## Predict from a saved model
-
-Prediction expects **one object with all 60 engineered features**, or a JSON list of such objects. It does not accept raw application and history tables. Feature names come from the saved `manifest.json`; categorical values can be strings or `null`, and numeric values can be numbers or `null`.
-
-To make a local example from the first processed test row:
-
-```bash
-uv run python - <<'PY'
-import json
-import pandas as pd
-from credit_default_risk.config import PROCESSED_TEST_PATH
-from credit_default_risk.predict import Predictor
-
-predictor = Predictor.load(source="local")
-columns = predictor.manifest["feature_columns"]
-row = pd.read_parquet(PROCESSED_TEST_PATH, columns=columns).head(1)
-with open("example-input.json", "w", encoding="utf-8") as output:
-    json.dump(json.loads(row.to_json(orient="records"))[0], output, indent=2)
-PY
-```
-
-Score it with the local bundle:
-
-```bash
-uv run python -m credit_default_risk.predict --input example-input.json --source local
-```
-
-Omit `--source local` to try the MLflow `champion` alias first. If registry loading fails, the predictor logs a warning and uses the local bundle. `--artifacts PATH` selects a different local bundle directory. Output is JSON containing `default_probability`, `review_flag`, `decision_threshold`, and `model_version`. `review_flag` and `decision_threshold` are `null` when the manifest has no threshold. For a batch, make the input file a JSON list; output will be a list in the same order. Avoid committing applicant feature files.
-
-## Configuration
-
-`src/credit_default_risk/config.py` uses `pydantic-settings`. Environment variables override its defaults when Python starts. Useful variables are `RAW_DIR`, `INTERIM_DIR`, `PROCESSED_DIR`, `ARTIFACT_DIR`, `MLFLOW_TRACKING_URI`, `MODEL_NAME`, `MODEL_ALIAS`, `WINNING_RUN_ID`, `TEST_SIZE`, `RANDOM_STATE`, `PROPERTY_SUFFIX`, and `LOG_LEVEL`. `PROJECT_ROOT` can relocate the default directories; individual directory variables can override them separately. Set `MLFLOW_TRACKING_URI` if the server is not at `http://127.0.0.1:5000`.
-
-For example:
-
-```bash
-ARTIFACT_DIR=/path/to/model MLFLOW_TRACKING_URI=http://localhost:5000 \
-  uv run python -m credit_default_risk.predict --input example-input.json
-```
-
-## ML system and stages
+## Repository tree
 
 ```text
-Raw application + history CSVs
-            │ data.py: clean, aggregate history, stratified split
-            ▼
-      data/interim/*.parquet
-            │ features.py: time/ratio features, MEDI property group
-            ▼
-     data/processed/*.parquet
-            │ train.py: fit CatBoost, evaluate, save and register
-            ▼
-  local model bundle + MLflow model version
-            │ predict.py: load registry alias or local bundle
-            ▼
-     default probability per record
-```
-
-The model consumes 60 ordered features recorded in its manifest. `SK_ID_CURR` and `TARGET` are kept in training tables but excluded from model inputs. The final test split is used for reporting, not tuning. The notebooks contain exploration, selection, and calibration research. FastAPI serving and Docker packaging are planned deployment stages; `api.py` is currently a placeholder.
-
-## Project structure
-
-| Path                                               | Purpose                                                            |
-| -------------------------------------------------- | ------------------------------------------------------------------ |
-| `src/credit_default_risk/data.py`                | Raw table cleaning, history aggregation, train/test split          |
-| `src/credit_default_risk/features.py`            | Shared feature engineering and CatBoost input preparation          |
-| `src/credit_default_risk/train.py`               | Final model fit, evaluation, serialization, MLflow registration    |
-| `src/credit_default_risk/predict.py`             | Single and batch inference from engineered records                 |
-| `src/credit_default_risk/helper.py`              | Reusable transformations and feature selection                     |
-| `src/credit_default_risk/config.py`              | Settings and feature definitions                                   |
-| `src/credit_default_risk/logging_conf.py`        | Structured JSON logging and correlation ID context                 |
-| `src/credit_default_risk/api.py`                 | Placeholder for the future FastAPI app                             |
-| `data/raw`, `data/interim`, `data/processed` | Input and generated data; contents are Git ignored                 |
-| `artifacts/catboost_final`                       | Local model bundle; contents are Git ignored                       |
-| `notebooks/`                                     | Research and model selection notebooks                             |
-| `reports/final_model/`                           | Tracked report and inference contract for an earlier model version |
-| `pyproject.toml`, `uv.lock`                    | Package metadata, dependencies, and resolved environment           |
-
-## Development checks
-
-```bash
-uv run --extra dev pre-commit run --all-files
-```
-
-The installed pre-commit hook also runs Ruff, Black, and the end-of-file fixer on staged files at commit time. The first hook run may download its pinned tool environments.
-
-Full Running Commands:
-
-´´´
-
-pip install-e".[dev]"#install
-ruffchecksrctests&&black--checksrctests#lint
-pytest-v--cov=src/prodml--cov-report=term-missing#test
-python-mprodml.train#train
-uvicornprodml.api.main:app--reload--port8000#serve
-
-´´´
-
-```Shell
-uv run uvicorn credit_default_risk.api.main:app --reload --port 8000
-```
-
-
-
-```Shell
-uv run --extra dev pytest -q
+.
+├── Dockerfile                 # API image and bundled model
+├── .dockerignore              # Docker build exclusions
+├── compose.yml                # Local API service
+├── pyproject.toml             # Python project and dependencies
+├── uv.lock                    # Locked dependencies
+├── src/credit_default_risk/
+│   ├── api/
+│   │   ├── main.py            # Endpoints and startup
+│   │   └── schemas.py         # Request and response models
+│   ├── config.py              # Environment settings
+│   ├── data.py                # Data split and preparation
+│   ├── features.py            # Feature engineering
+│   ├── train.py               # Training and registration
+│   ├── predict.py             # Inference
+│   ├── helper.py              # Shared helpers
+│   └── logging_conf.py        # JSON logging
+├── tests/                     # Unit and API tests
+├── data/                      # Data files (ignored by Git)
+├── artifacts/catboost_final/  # Local model bundle (ignored by Git)
+├── notebooks/                 # Research
+└── reports/                   # Evaluation outputs
 ```

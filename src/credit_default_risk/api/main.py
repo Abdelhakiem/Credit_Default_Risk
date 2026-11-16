@@ -8,7 +8,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
-from ..config import MODEL_NAME
+from ..config import MODEL_NAME, settings
 from ..logging_conf import configure_logging, reset_correlation_id, set_correlation_id
 from ..predict import Predictor
 from .schemas import PredictionRequest, PredictionResponse
@@ -22,7 +22,7 @@ async def lifespan(app: FastAPI):
     configure_logging()
     app.state.predictor = None
     try:
-        app.state.predictor = Predictor.load()
+        app.state.predictor = Predictor.load(source=settings.model_source)
     except Exception:
         logger.exception("Model load failure during API startup")
     yield

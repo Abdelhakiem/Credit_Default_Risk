@@ -1,0 +1,15 @@
+services:
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: credit-default-risk-api
+    environment:
+      MODEL_SOURCE: local
+      ARTIFACT_DIR: /app/models
+      LOG_LEVEL: INFO
+    volumes:
+      - ./artifacts/catboost_final:/app/models:ro
+    ports:
+      - "8000:8000"
+    restart: unless-stopped

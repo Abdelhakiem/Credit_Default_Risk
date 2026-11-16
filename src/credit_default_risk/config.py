@@ -1,6 +1,7 @@
 """Paths and settings for the application data preparation workflow."""
 
 from pathlib import Path
+from typing import Literal
 
 from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -22,6 +23,7 @@ class Settings(BaseSettings):
     winning_run_id: str = "ce08758483ff4f21bc1499ecfca12115"
     model_name: str = "credit-default-risk-catboost"
     model_alias: str = "champion"
+    model_source: Literal["registry", "local"] = "registry"
     mlflow_tracking_uri: str = "http://127.0.0.1:5000"
     log_level: str = "INFO"
 

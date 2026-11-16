@@ -31,7 +31,7 @@ def test_health_loads_model_once(fake_predictor):
         assert client.get("/health").status_code == 200
         assert client.get("/health").json() == {"status": "ready"}
         assert client.get("/metadata").json()["feature_count"] == 1
-    loader.assert_called_once_with()
+    loader.assert_called_once_with(source="registry")
 
 
 def test_predict_happy_path_and_response_schema(fake_predictor):
