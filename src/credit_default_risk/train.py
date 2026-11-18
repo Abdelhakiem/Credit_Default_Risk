@@ -28,6 +28,7 @@ from .config import (
     FINAL_SELECTED_COLUMNS,
     ID_COL,
     MLFLOW_TRACKING_URI,
+    MODEL_ALIAS,
     MODEL_NAME,
     PROCESSED_TEST_PATH,
     PROCESSED_TRAIN_PATH,
@@ -129,48 +130,6 @@ def main() -> tuple[str, str]:
         source,
     )
 
-    model = CatBoostClassifier(**params)
-    model.fit(X_train, train[TARGET_COL], cat_features=categorical)
-    probabilities = model.predict_proba(X_test)[:, 1]
-    if not np.isfinite(probabilities).all():
-        raise ValueError("Model returned non-finite probabilities")
-    metrics = {
-        "test_average_precision": float(
-            average_precision_score(test[TARGET_COL], probabilities)
-        ),
-        "test_roc_auc": float(roc_auc_score(test[TARGET_COL], probabilities)),
-        "test_brier_score": float(brier_score_loss(test[TARGET_COL], probabilities)),
-        "test_log_loss": float(log_loss(test[TARGET_COL], probabilities)),
-        "test_default_rate": float(test[TARGET_COL].mean()),
-        "test_mean_predicted_risk": float(probabilities.mean()),
-    }
-    manifest = {
-        "model_family": "CatBoost",
-        "source_mlflow_run_id": WINNING_RUN_ID if source == "winning_run" else None,
-        "parameter_source": source,
-        "feature_columns": X_train.columns.tolist(),
-        "categorical_columns": categorical,
-        "property_suffix": PROPERTY_SUFFIX,
-        "parameters": params,
-        "positive_class": 1,
-        "probability_output": "predict_proba(X)[:, 1]",
-        "decision_threshold": None,
-        "threshold_note": "A threshold must be selected on validation data for this training split.",
-        "test_size": TEST_SIZE,
-        "created_at_utc": datetime.now(UTC).isoformat(),
-    }
-
-    ARTIFACT_DIR.mkdir(parents=True, exist_ok=True)
-    model.save_model(str(ARTIFACT_DIR / "model.cbm"))
-    with (ARTIFACT_DIR / "model.pkl").open("wb") as stream:
-        pickle.dump(model, stream, protocol=pickle.HIGHEST_PROTOCOL)
-    (ARTIFACT_DIR / "manifest.json").write_text(
-        json.dumps(manifest, indent=2), encoding="utf-8"
-    )
-    (ARTIFACT_DIR / "evaluation.json").write_text(
-        json.dumps(metrics, indent=2), encoding="utf-8"
-    )
-
     with mlflow.start_run(run_name="catboost-final-packaged") as run:
         mlflow.set_tags(
             {
@@ -180,6 +139,54 @@ def main() -> tuple[str, str]:
             }
         )
         mlflow.log_params(params)
+        mlflow.log_param("feature_count", X_train.shape[1])
+        mlflow.log_param("train_rows", len(train))
+        mlflow.log_param("test_rows", len(test))
+
+        model = CatBoostClassifier(**params)
+        model.fit(X_train, train[TARGET_COL], cat_features=categorical)
+        probabilities = model.predict_proba(X_test)[:, 1]
+        if not np.isfinite(probabilities).all():
+            raise ValueError("Model returned non-finite probabilities")
+        metrics = {
+            "test_average_precision": float(
+                average_precision_score(test[TARGET_COL], probabilities)
+            ),
+            "test_roc_auc": float(roc_auc_score(test[TARGET_COL], probabilities)),
+            "test_brier_score": float(
+                brier_score_loss(test[TARGET_COL], probabilities)
+            ),
+            "test_log_loss": float(log_loss(test[TARGET_COL], probabilities)),
+            "test_default_rate": float(test[TARGET_COL].mean()),
+            "test_mean_predicted_risk": float(probabilities.mean()),
+        }
+        manifest = {
+            "model_family": "CatBoost",
+            "source_mlflow_run_id": WINNING_RUN_ID if source == "winning_run" else None,
+            "parameter_source": source,
+            "feature_columns": X_train.columns.tolist(),
+            "categorical_columns": categorical,
+            "property_suffix": PROPERTY_SUFFIX,
+            "parameters": params,
+            "positive_class": 1,
+            "probability_output": "predict_proba(X)[:, 1]",
+            "decision_threshold": None,
+            "threshold_note": "A threshold must be selected on validation data for this training split.",
+            "test_size": TEST_SIZE,
+            "created_at_utc": datetime.now(UTC).isoformat(),
+        }
+
+        ARTIFACT_DIR.mkdir(parents=True, exist_ok=True)
+        model.save_model(str(ARTIFACT_DIR / "model.cbm"))
+        with (ARTIFACT_DIR / "model.pkl").open("wb") as stream:
+            pickle.dump(model, stream, protocol=pickle.HIGHEST_PROTOCOL)
+        (ARTIFACT_DIR / "manifest.json").write_text(
+            json.dumps(manifest, indent=2), encoding="utf-8"
+        )
+        (ARTIFACT_DIR / "evaluation.json").write_text(
+            json.dumps(metrics, indent=2), encoding="utf-8"
+        )
+
         mlflow.log_metrics(metrics)
         mlflow.log_dict(manifest, "inference/manifest.json")
         mlflow.log_dict(metrics, "evaluation/report.json")
@@ -191,27 +198,36 @@ def main() -> tuple[str, str]:
         )
         run_id = run.info.run_id
 
-    version = mlflow.register_model(model_uri=model_info.model_uri, name=MODEL_NAME)
-    MlflowClient().set_model_version_tag(
-        MODEL_NAME, version.version, "parameter_source", source
-    )
-    registration = {
-        "run_id": run_id,
-        "model_name": MODEL_NAME,
-        "model_version": str(version.version),
-        "model_uri": model_info.model_uri,
-    }
-    (ARTIFACT_DIR / "registration.json").write_text(
-        json.dumps(registration, indent=2), encoding="utf-8"
-    )
-    logger.info(
-        "Model registered: run_id=%s model=%s version=%s",
-        run_id,
-        MODEL_NAME,
-        version.version,
-    )
-    logger.info("Artifacts saved: path=%s", ARTIFACT_DIR)
-    return run_id, str(version.version)
+        version = mlflow.register_model(model_uri=model_info.model_uri, name=MODEL_NAME)
+        client = MlflowClient()
+        registered = client.get_model_version(MODEL_NAME, version.version)
+        if registered.status != "READY" or registered.run_id != run_id:
+            raise RuntimeError(
+                "Registered model is not ready or does not belong to this training run"
+            )
+        client.set_model_version_tag(
+            MODEL_NAME, version.version, "parameter_source", source
+        )
+        client.set_registered_model_alias(MODEL_NAME, MODEL_ALIAS, version.version)
+        registration = {
+            "run_id": run_id,
+            "model_name": MODEL_NAME,
+            "model_version": str(version.version),
+            "model_uri": model_info.model_uri,
+            "model_alias": MODEL_ALIAS,
+        }
+        (ARTIFACT_DIR / "registration.json").write_text(
+            json.dumps(registration, indent=2), encoding="utf-8"
+        )
+        logger.info(
+            "Model registered: run_id=%s model=%s version=%s alias=%s",
+            run_id,
+            MODEL_NAME,
+            version.version,
+            MODEL_ALIAS,
+        )
+        logger.info("Artifacts saved: path=%s", ARTIFACT_DIR)
+        return run_id, str(version.version)
 
 
 if __name__ == "__main__":

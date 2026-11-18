@@ -22,7 +22,10 @@ async def lifespan(app: FastAPI):
     configure_logging()
     app.state.predictor = None
     try:
-        app.state.predictor = Predictor.load(source=settings.model_source)
+        if settings.model_source == "registry":
+            app.state.predictor = Predictor.from_registry()
+        else:
+            app.state.predictor = Predictor.load(source="local")
     except Exception:
         logger.exception("Model load failure during API startup")
     yield

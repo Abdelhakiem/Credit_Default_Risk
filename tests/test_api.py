@@ -21,7 +21,7 @@ def fake_predictor(monkeypatch):
     }
     predictor.predict_batch.return_value = [predictor.predict_one.return_value]
     loader = Mock(return_value=predictor)
-    monkeypatch.setattr(Predictor, "load", loader)
+    monkeypatch.setattr(Predictor, "from_registry", loader)
     return predictor, loader
 
 
@@ -31,7 +31,7 @@ def test_health_loads_model_once(fake_predictor):
         assert client.get("/health").status_code == 200
         assert client.get("/health").json() == {"status": "ready"}
         assert client.get("/metadata").json()["feature_count"] == 1
-    loader.assert_called_once_with(source="registry")
+    loader.assert_called_once_with()
 
 
 def test_predict_happy_path_and_response_schema(fake_predictor):
@@ -72,7 +72,7 @@ def test_invalid_payload_has_clean_422(fake_predictor, payload):
 
 def test_health_unavailable_when_model_fails_to_load(monkeypatch):
     monkeypatch.setattr(
-        Predictor, "load", Mock(side_effect=RuntimeError("unavailable"))
+        Predictor, "from_registry", Mock(side_effect=RuntimeError("unavailable"))
     )
     with TestClient(app) as client:
         assert client.get("/health").status_code == 503

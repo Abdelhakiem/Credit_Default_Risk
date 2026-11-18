@@ -77,6 +77,34 @@ def test_registry_failure_uses_local_bundle(monkeypatch, predictor):
     local.assert_called_once()
 
 
+def test_registry_load_uses_configured_tracking_service(monkeypatch, predictor):
+    import mlflow
+    import mlflow.artifacts
+    import mlflow.catboost
+
+    from credit_default_risk import predict
+
+    set_tracking_uri = Mock()
+    client = Mock()
+    client.get_model_version_by_alias.return_value = Mock(version="7", run_id="run-7")
+    monkeypatch.setattr(mlflow, "set_tracking_uri", set_tracking_uri)
+    monkeypatch.setattr(mlflow, "MlflowClient", Mock(return_value=client))
+    monkeypatch.setattr(
+        mlflow.catboost, "load_model", Mock(return_value=predictor.model)
+    )
+    monkeypatch.setattr(
+        mlflow.artifacts, "load_dict", Mock(return_value=predictor.manifest)
+    )
+
+    loaded = Predictor.from_registry()
+
+    set_tracking_uri.assert_called_once_with(predict.MLFLOW_TRACKING_URI)
+    client.get_model_version_by_alias.assert_called_once_with(
+        predict.MODEL_NAME, predict.MODEL_ALIAS
+    )
+    assert loaded.version == "7"
+
+
 def test_local_bundle_loads_model_and_manifest(monkeypatch, tmp_path, predictor):
     (tmp_path / "manifest.json").write_text(json.dumps(predictor.manifest))
     (tmp_path / "model.cbm").write_bytes(b"model")
