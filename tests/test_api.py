@@ -4,7 +4,13 @@ import pytest
 from fastapi.testclient import TestClient
 
 from credit_default_risk.api.main import app
+from credit_default_risk.config import settings
 from credit_default_risk.predict import Predictor
+
+
+@pytest.fixture(autouse=True)
+def use_registry_model_source(monkeypatch):
+    monkeypatch.setattr(settings, "model_source", "registry")
 
 
 @pytest.fixture

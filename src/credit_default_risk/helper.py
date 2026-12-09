@@ -27,26 +27,14 @@ def load_registered_catboost(
     come from the same training run if the alias changes during loading.
     """
     import mlflow
-    from mlflow import MlflowClient
+
+    from .mlflow_services import ModelRegistry
 
     if tracking_uri is not None:
         mlflow.set_tracking_uri(tracking_uri)
 
-    version = MlflowClient().get_model_version_by_alias(model_name, alias)
-    if not version.run_id:
-        raise ValueError(
-            "Registered model version has no source run ID; "
-            "cannot locate its inference manifest."
-        )
-
-    model = mlflow.catboost.load_model(f"models:/{model_name}/{version.version}")
-    manifest = mlflow.artifacts.load_dict(
-        f"runs:/{version.run_id}/inference/manifest.json"
-    )
-    if not isinstance(manifest.get("feature_columns"), list):
-        raise TypeError("Inference manifest feature_columns must be a list")
-
-    return model, manifest
+    bundle = ModelRegistry(model_name, champion_alias=alias).load_champion()
+    return bundle.model, bundle.manifest
 
 
 def select_final_features(

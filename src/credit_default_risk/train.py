@@ -14,7 +14,6 @@ import mlflow
 import numpy as np
 import pandas as pd
 from catboost import CatBoostClassifier
-from mlflow import MlflowClient
 from sklearn.metrics import (
     average_precision_score,
     brier_score_loss,
@@ -28,7 +27,6 @@ from .config import (
     FINAL_SELECTED_COLUMNS,
     ID_COL,
     MLFLOW_TRACKING_URI,
-    MODEL_ALIAS,
     MODEL_NAME,
     PROCESSED_TEST_PATH,
     PROCESSED_TRAIN_PATH,
@@ -40,14 +38,18 @@ from .config import (
 from .features import prepare_catboost_frame
 from .helper import select_final_features
 from .logging_conf import configure_logging
+from .mlflow_services import ExperimentTracker, ModelRegistry
 
 logger = logging.getLogger(__name__)
 
 
-def load_winning_params(run_id: str = WINNING_RUN_ID) -> tuple[dict, str]:
+def load_winning_params(
+    run_id: str = WINNING_RUN_ID, *, tracker: ExperimentTracker | None = None
+) -> tuple[dict, str]:
     """Reconstruct final fit settings from the selected finished tuning run."""
+    tracker = tracker if tracker is not None else ExperimentTracker()
     try:
-        run = mlflow.get_run(run_id)
+        run = tracker.get_run(run_id)
         if (
             run.info.status != "FINISHED"
             or run.data.tags.get("model_family") != "catboost"
@@ -97,14 +99,8 @@ def main() -> tuple[str, str]:
     tracking_uri = MLFLOW_TRACKING_URI
     mlflow.set_tracking_uri(tracking_uri)
     logger.info("MLflow tracking store: uri=%s", tracking_uri)
-    experiment = mlflow.set_experiment("credit-default-risk")
-    if experiment.artifact_location.startswith(
-        "mlflow-artifacts:"
-    ) and not tracking_uri.startswith(("http://", "https://")):
-        raise RuntimeError(
-            "This experiment uses mlflow-artifacts:/ and requires an HTTP MLflow "
-            "tracking server for artifact uploads. Set MLFLOW_TRACKING_URI to its URL."
-        )
+    tracker = ExperimentTracker()
+    registry = ModelRegistry()
 
     train = load_split(PROCESSED_TRAIN_PATH)
     test = load_split(PROCESSED_TEST_PATH)
@@ -121,7 +117,7 @@ def main() -> tuple[str, str]:
     categorical = X_train.select_dtypes(
         include=["object", "string", "category"]
     ).columns.tolist()
-    params, source = load_winning_params()
+    params, source = load_winning_params(tracker=tracker)
     logger.info(
         "Training started: rows=%d test_rows=%d features=%d parameter_source=%s",
         len(train),
@@ -130,18 +126,22 @@ def main() -> tuple[str, str]:
         source,
     )
 
-    with mlflow.start_run(run_name="catboost-final-packaged") as run:
-        mlflow.set_tags(
+    with tracker.start_run(
+        "catboost-final-packaged",
+        tags={
+            "model_family": "catboost",
+            "stage": "final_test",
+            "parameter_source": source,
+        },
+    ) as run:
+        tracker.log_params(
             {
-                "model_family": "catboost",
-                "stage": "final_test",
-                "parameter_source": source,
+                **params,
+                "feature_count": X_train.shape[1],
+                "train_rows": len(train),
+                "test_rows": len(test),
             }
         )
-        mlflow.log_params(params)
-        mlflow.log_param("feature_count", X_train.shape[1])
-        mlflow.log_param("train_rows", len(train))
-        mlflow.log_param("test_rows", len(test))
 
         model = CatBoostClassifier(**params)
         model.fit(X_train, train[TARGET_COL], cat_features=categorical)
@@ -187,44 +187,36 @@ def main() -> tuple[str, str]:
             json.dumps(metrics, indent=2), encoding="utf-8"
         )
 
-        mlflow.log_metrics(metrics)
-        mlflow.log_dict(manifest, "inference/manifest.json")
-        mlflow.log_dict(metrics, "evaluation/report.json")
-        mlflow.log_artifact(
-            str(ARTIFACT_DIR / "model.pkl"), artifact_path="serialization"
-        )
-        model_info = mlflow.catboost.log_model(
+        tracker.log_metrics(metrics)
+        tracker.log_manifest(manifest)
+        tracker.log_report(metrics)
+        tracker.log_artifact(ARTIFACT_DIR / "model.pkl", artifact_path="serialization")
+        model_info = tracker.log_model(
             model, name="model", input_example=X_train.head(5)
         )
         run_id = run.info.run_id
 
-        version = mlflow.register_model(model_uri=model_info.model_uri, name=MODEL_NAME)
-        client = MlflowClient()
-        registered = client.get_model_version(MODEL_NAME, version.version)
+        version = registry.register_model(model_info.model_uri)
+        registered = registry.get_version(version.version)
         if registered.status != "READY" or registered.run_id != run_id:
             raise RuntimeError(
                 "Registered model is not ready or does not belong to this training run"
             )
-        client.set_model_version_tag(
-            MODEL_NAME, version.version, "parameter_source", source
-        )
-        client.set_registered_model_alias(MODEL_NAME, MODEL_ALIAS, version.version)
+        registry.set_version_tag(version.version, "parameter_source", source)
         registration = {
             "run_id": run_id,
             "model_name": MODEL_NAME,
             "model_version": str(version.version),
             "model_uri": model_info.model_uri,
-            "model_alias": MODEL_ALIAS,
         }
         (ARTIFACT_DIR / "registration.json").write_text(
             json.dumps(registration, indent=2), encoding="utf-8"
         )
         logger.info(
-            "Model registered: run_id=%s model=%s version=%s alias=%s",
+            "Model registered: run_id=%s model=%s version=%s",
             run_id,
             MODEL_NAME,
             version.version,
-            MODEL_ALIAS,
         )
         logger.info("Artifacts saved: path=%s", ARTIFACT_DIR)
         return run_id, str(version.version)

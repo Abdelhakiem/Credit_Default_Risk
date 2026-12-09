@@ -22,6 +22,7 @@ from catboost import CatBoostClassifier
 from .config import ARTIFACT_DIR, MLFLOW_TRACKING_URI, MODEL_ALIAS, MODEL_NAME
 from .features import prepare_final_catboost_frame
 from .logging_conf import configure_logging
+from .mlflow_services import ModelRegistry
 
 logger = logging.getLogger(__name__)
 
@@ -87,7 +88,12 @@ class Predictor:
 
         try:
             return cls.from_registry()
-        except (mlflow.exceptions.MlflowException, ValueError, OSError) as exc:
+        except (
+            mlflow.exceptions.MlflowException,
+            TypeError,
+            ValueError,
+            OSError,
+        ) as exc:
             logger.warning(
                 "Registry model load failed; trying local artifacts: reason=%s", exc
             )
@@ -97,22 +103,15 @@ class Predictor:
     def from_registry(cls) -> "Predictor":
         """Pin the alias to one version and load its model and run manifest."""
         import mlflow
-        from mlflow import MlflowClient
 
         mlflow.set_tracking_uri(MLFLOW_TRACKING_URI)
-        version = MlflowClient().get_model_version_by_alias(MODEL_NAME, MODEL_ALIAS)
-        if not version.run_id:
-            raise ValueError("Registered version has no run ID for its manifest")
-        model = mlflow.catboost.load_model(f"models:/{MODEL_NAME}/{version.version}")
-        manifest = mlflow.artifacts.load_dict(
-            f"runs:/{version.run_id}/inference/manifest.json"
-        )
-        predictor = cls(model, manifest, str(version.version))
+        bundle = ModelRegistry(MODEL_NAME, champion_alias=MODEL_ALIAS).load_champion()
+        predictor = cls(bundle.model, bundle.manifest, str(bundle.version.version))
         logger.info(
             "Model loaded: source=registry model=%s alias=%s version=%s",
             MODEL_NAME,
             MODEL_ALIAS,
-            version.version,
+            predictor.version,
         )
         return predictor
 

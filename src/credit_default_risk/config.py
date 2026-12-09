@@ -27,7 +27,9 @@ class Settings(BaseSettings):
     winning_run_id: str = "ce08758483ff4f21bc1499ecfca12115"
     model_name: str = "credit-default-risk-catboost"
     model_alias: str = "champion"
-    model_source: Literal["registry", "local"] = "registry"
+    # Local runs should use the bundled model without requiring MLflow. Set
+    # MODEL_SOURCE=registry explicitly when serving from the model registry.
+    model_source: Literal["registry", "local"] = "local"
     mlflow_tracking_uri: str = "http://127.0.0.1:5000"
     log_level: str = "INFO"
 

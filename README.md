@@ -72,3 +72,5 @@ The response includes `default_probability` between 0 and 1, `model_version`, `r
 ├── notebooks/                 # Research
 └── reports/                   # Evaluation outputs
 ```
+
+When running the API directly from the repository, it uses the bundled model in `artifacts/catboost_final` by default and does not need MLflow running. Set `MODEL_SOURCE=registry` in `.env` to load the `champion` model from MLflow; in that mode, start the services with `docker compose up` first.
