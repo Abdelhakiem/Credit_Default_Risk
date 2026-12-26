@@ -1,0 +1,5 @@
+outs:
+- md5: 634efe576fbd4b21a59c5e917fc2982d
+  size: 41186841
+  hash: md5
+  path: bureau.csv

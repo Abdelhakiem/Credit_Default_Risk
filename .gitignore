@@ -33,3 +33,12 @@ TODO.md
 PLAN.md
 Agent.md
 mri/
+notebooks/catboost_info/
+catboost_info/
+
+# Archived and unused source datasets
+/data/arch_raw/
+
+# DVC metadata for raw source datasets
+!data/raw/*.dvc
+!data/raw/.gitignore
