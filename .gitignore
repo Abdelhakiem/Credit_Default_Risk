@@ -12,7 +12,7 @@ htmlcov/
 .env.*
 !.env.example
 .vscode/
-data/raw/*
+data/raw/*.csv
 !data/raw/.gitkeep
 data/interim/*
 !data/interim/.gitkeep
@@ -40,5 +40,4 @@ catboost_info/
 /data/arch_raw/
 
 # DVC metadata for raw source datasets
-!data/raw/*.dvc
 !data/raw/.gitignore

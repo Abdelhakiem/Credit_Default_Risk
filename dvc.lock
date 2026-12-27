@@ -1,0 +1,194 @@
+schema: '2.0'
+stages:
+  prepare:
+    cmd: uv run --locked python -m credit_default_risk.data
+    deps:
+    - path: data/raw/applications.csv
+      hash: md5
+      md5: ed75252bd47f8b2190aac9256de0f6fa
+      size: 105749089
+    - path: data/raw/bureau.csv
+      hash: md5
+      md5: 634efe576fbd4b21a59c5e917fc2982d
+      size: 41186841
+    - path: data/raw/credit_card_balance.csv
+      hash: md5
+      md5: fa708392abc92c217287a84b099b802b
+      size: 74001330
+    - path: data/raw/installments_payments.csv
+      hash: md5
+      md5: b69ee15394a96bb8850fac53e4799e0f
+      size: 526168194
+    - path: data/raw/previous_application.csv
+      hash: md5
+      md5: 824f5e4c9333e38261b5a1b3f9cdbda2
+      size: 65292978
+    - path: pyproject.toml
+      hash: md5
+      md5: 7051a0121663314bef5e788e94ebe810
+      size: 1050
+    - path: src/credit_default_risk/config.py
+      hash: md5
+      md5: 0edc37ae8e541ad8b5ecd70f2015836a
+      size: 5570
+    - path: src/credit_default_risk/data.py
+      hash: md5
+      md5: 9bf62e50de48d3894f8597646858893f
+      size: 4501
+    - path: src/credit_default_risk/helper.py
+      hash: md5
+      md5: 33ae08aefd733c8e5bbd4621a2129257
+      size: 10100
+    - path: src/credit_default_risk/logging_conf.py
+      hash: md5
+      md5: 519350927a08c08499f359c9385e05ef
+      size: 1776
+    - path: uv.lock
+      hash: md5
+      md5: 43e1f6470cc5160818a75853122bc17d
+      size: 835735
+    outs:
+    - path: data/interim/test.parquet
+      hash: md5
+      md5: 5e9ba88d54eb8fc2c91af60f463e461d
+      size: 4630154
+    - path: data/interim/train.parquet
+      hash: md5
+      md5: b07cc6518f7060d5346cb02ad7172549
+      size: 23100439
+  featurize:
+    cmd: uv run --locked python -m credit_default_risk.features
+    deps:
+    - path: data/interim/test.parquet
+      hash: md5
+      md5: 5e9ba88d54eb8fc2c91af60f463e461d
+      size: 4630154
+    - path: data/interim/train.parquet
+      hash: md5
+      md5: b07cc6518f7060d5346cb02ad7172549
+      size: 23100439
+    - path: pyproject.toml
+      hash: md5
+      md5: 7051a0121663314bef5e788e94ebe810
+      size: 1050
+    - path: src/credit_default_risk/config.py
+      hash: md5
+      md5: 0edc37ae8e541ad8b5ecd70f2015836a
+      size: 5570
+    - path: src/credit_default_risk/features.py
+      hash: md5
+      md5: 70656cc61403025f33d491bb6bcabff3
+      size: 6895
+    - path: src/credit_default_risk/helper.py
+      hash: md5
+      md5: 33ae08aefd733c8e5bbd4621a2129257
+      size: 10100
+    - path: src/credit_default_risk/logging_conf.py
+      hash: md5
+      md5: 519350927a08c08499f359c9385e05ef
+      size: 1776
+    - path: uv.lock
+      hash: md5
+      md5: 43e1f6470cc5160818a75853122bc17d
+      size: 835735
+    outs:
+    - path: data/processed/test.parquet
+      hash: md5
+      md5: 0a6434bc5396b563cae1e452aee80d94
+      size: 5772300
+    - path: data/processed/train.parquet
+      hash: md5
+      md5: bd2e277947bf4a1a6c08e19c7caaab27
+      size: 27896818
+  train:
+    cmd: uv run --locked python -m credit_default_risk.train
+    deps:
+    - path: configs/training_params.json
+      hash: md5
+      md5: d8b9390fc206f3a777fefd22b076ca89
+      size: 344
+    - path: data/processed/test.parquet
+      hash: md5
+      md5: 0a6434bc5396b563cae1e452aee80d94
+      size: 5772300
+    - path: data/processed/train.parquet
+      hash: md5
+      md5: bd2e277947bf4a1a6c08e19c7caaab27
+      size: 27896818
+    - path: data/raw/applications.csv
+      hash: md5
+      md5: ed75252bd47f8b2190aac9256de0f6fa
+      size: 105749089
+    - path: data/raw/bureau.csv
+      hash: md5
+      md5: 634efe576fbd4b21a59c5e917fc2982d
+      size: 41186841
+    - path: data/raw/credit_card_balance.csv
+      hash: md5
+      md5: fa708392abc92c217287a84b099b802b
+      size: 74001330
+    - path: data/raw/installments_payments.csv
+      hash: md5
+      md5: b69ee15394a96bb8850fac53e4799e0f
+      size: 526168194
+    - path: data/raw/previous_application.csv
+      hash: md5
+      md5: 824f5e4c9333e38261b5a1b3f9cdbda2
+      size: 65292978
+    - path: pyproject.toml
+      hash: md5
+      md5: 7051a0121663314bef5e788e94ebe810
+      size: 1050
+    - path: src/credit_default_risk/config.py
+      hash: md5
+      md5: 0edc37ae8e541ad8b5ecd70f2015836a
+      size: 5570
+    - path: src/credit_default_risk/features.py
+      hash: md5
+      md5: 70656cc61403025f33d491bb6bcabff3
+      size: 6895
+    - path: src/credit_default_risk/helper.py
+      hash: md5
+      md5: 33ae08aefd733c8e5bbd4621a2129257
+      size: 10100
+    - path: src/credit_default_risk/lineage.py
+      hash: md5
+      md5: 60d6bd88465bada6a1e6b9bfc967972a
+      size: 1304
+    - path: src/credit_default_risk/logging_conf.py
+      hash: md5
+      md5: 519350927a08c08499f359c9385e05ef
+      size: 1776
+    - path: src/credit_default_risk/mlflow_services.py
+      hash: md5
+      md5: 75d798fef9aed3b8a63669394b0c1fc9
+      size: 6887
+    - path: src/credit_default_risk/train.py
+      hash: md5
+      md5: 0dc0c40d7191df79696480952e92ce01
+      size: 11565
+    - path: uv.lock
+      hash: md5
+      md5: 43e1f6470cc5160818a75853122bc17d
+      size: 835735
+    outs:
+    - path: artifacts/catboost_final/evaluation.json
+      hash: md5
+      md5: c5289ea417e961d479d0929f6f13bb7b
+      size: 431
+    - path: artifacts/catboost_final/manifest.json
+      hash: md5
+      md5: d18e226834564f7b882b636064416f1a
+      size: 3612
+    - path: artifacts/catboost_final/model.cbm
+      hash: md5
+      md5: 9493b0e8da3fa453f25369ebfde39bd6
+      size: 1262740
+    - path: artifacts/catboost_final/model.pkl
+      hash: md5
+      md5: e597b5864a53eaa5874b7e5565501b6e
+      size: 1264256
+    - path: artifacts/catboost_final/registration.json
+      hash: md5
+      md5: 3d2a7a8f315ab0996f854723d2f3312f
+      size: 183

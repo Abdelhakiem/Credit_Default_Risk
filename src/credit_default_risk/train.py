@@ -4,6 +4,7 @@ Run with ``python -m credit_default_risk.train`` after preparing features.
 Set MLFLOW_TRACKING_URI to override the local MLflow server address.
 """
 
+import hashlib
 import json
 import logging
 import pickle
@@ -20,6 +21,9 @@ from sklearn.metrics import (
     log_loss,
     roc_auc_score,
 )
+from sklearn.model_selection import train_test_split
+
+from credit_default_risk.lineage import collect_lineage
 
 from .config import (
     ARTIFACT_DIR,
@@ -41,6 +45,13 @@ from .logging_conf import configure_logging
 from .mlflow_services import ExperimentTracker, ModelRegistry
 
 logger = logging.getLogger(__name__)
+TRAINING_CONFIG_PATH = (
+    Path(__file__).resolve().parents[2] / "configs" / "training_params.json"
+)
+
+
+def load_training_config() -> dict:
+    return json.loads(TRAINING_CONFIG_PATH.read_text(encoding="utf-8"))
 
 
 def load_winning_params(
@@ -106,25 +117,57 @@ def main() -> tuple[str, str]:
     test = load_split(PROCESSED_TEST_PATH)
     if train[ID_COL].isin(test[ID_COL]).any():
         raise ValueError("Processed train and test IDs overlap")
+
+    training_config = load_training_config()
+    validation_config = training_config["validation"]
+    train, validation = train_test_split(
+        train,
+        test_size=validation_config["test_size"],
+        random_state=validation_config["random_state"],
+        stratify=train[TARGET_COL],
+    )
+    if train[ID_COL].isin(validation[ID_COL]).any():
+        raise ValueError("Train and validation IDs overlap")
+    if validation[ID_COL].isin(test[ID_COL]).any():
+        raise ValueError("Validation and test IDs overlap")
+
     X_train = prepare_catboost_frame(
         select_final_features(train, FINAL_SELECTED_COLUMNS)
+    )
+    X_validation = prepare_catboost_frame(
+        select_final_features(validation, FINAL_SELECTED_COLUMNS)
     )
     X_test = prepare_catboost_frame(select_final_features(test, FINAL_SELECTED_COLUMNS))
     if X_train.columns.tolist() != X_test.columns.tolist() or not X_train.dtypes.equals(
         X_test.dtypes
     ):
         raise ValueError("Train and test model schemas differ")
+    if (
+        X_train.columns.tolist() != X_validation.columns.tolist()
+        or not X_train.dtypes.equals(X_validation.dtypes)
+    ):
+        raise ValueError("Training and validation schemas differ")
     categorical = X_train.select_dtypes(
         include=["object", "string", "category"]
     ).columns.tolist()
-    params, source = load_winning_params(tracker=tracker)
+    params = training_config["catboost"]
+    source = "versioned_config"
     logger.info(
-        "Training started: rows=%d test_rows=%d features=%d parameter_source=%s",
+        "Training started: rows=%d validation_rows=%d test_rows=%d features=%d parameter_source=%s",
         len(train),
+        len(validation),
         len(test),
         X_train.shape[1],
         source,
     )
+    lineage = collect_lineage(
+        PROCESSED_TRAIN_PATH,
+        PROCESSED_TEST_PATH,
+    )
+    validation_ids = sorted(validation[ID_COL].astype(str).tolist())
+    lineage["validation_ids_sha256"] = hashlib.sha256(
+        json.dumps(validation_ids).encode()
+    ).hexdigest()
 
     with tracker.start_run(
         "catboost-final-packaged",
@@ -132,6 +175,12 @@ def main() -> tuple[str, str]:
             "model_family": "catboost",
             "stage": "final_test",
             "parameter_source": source,
+            "git_commit": lineage["git_commit"],
+            "git_dirty": str(lineage["git_dirty"]).lower(),
+            "data_version": lineage["data_version"],
+            "processed_train_sha256": lineage["processed_train_sha256"],
+            "processed_test_sha256": lineage["processed_test_sha256"],
+            "validation_ids_sha256": lineage["validation_ids_sha256"],
         },
     ) as run:
         tracker.log_params(
@@ -139,12 +188,44 @@ def main() -> tuple[str, str]:
                 **params,
                 "feature_count": X_train.shape[1],
                 "train_rows": len(train),
+                "validation_rows": len(validation),
                 "test_rows": len(test),
+                "validation_test_size": validation_config["test_size"],
+                "validation_random_state": validation_config["random_state"],
             }
         )
 
         model = CatBoostClassifier(**params)
         model.fit(X_train, train[TARGET_COL], cat_features=categorical)
+        validation_probabilities = model.predict_proba(X_validation)[:, 1]
+        if not np.isfinite(validation_probabilities).all():
+            raise ValueError("Invalid validation probabilities")
+        validation_metrics = {
+            "val_average_precision": float(
+                average_precision_score(
+                    validation[TARGET_COL],
+                    validation_probabilities,
+                )
+            ),
+            "val_roc_auc": float(
+                roc_auc_score(
+                    validation[TARGET_COL],
+                    validation_probabilities,
+                )
+            ),
+            "val_brier_score": float(
+                brier_score_loss(
+                    validation[TARGET_COL],
+                    validation_probabilities,
+                )
+            ),
+            "val_log_loss": float(
+                log_loss(
+                    validation[TARGET_COL],
+                    validation_probabilities,
+                )
+            ),
+        }
         probabilities = model.predict_proba(X_test)[:, 1]
         if not np.isfinite(probabilities).all():
             raise ValueError("Model returned non-finite probabilities")
@@ -160,6 +241,7 @@ def main() -> tuple[str, str]:
             "test_default_rate": float(test[TARGET_COL].mean()),
             "test_mean_predicted_risk": float(probabilities.mean()),
         }
+        metrics.update(validation_metrics)
         manifest = {
             "model_family": "CatBoost",
             "source_mlflow_run_id": WINNING_RUN_ID if source == "winning_run" else None,
@@ -168,6 +250,7 @@ def main() -> tuple[str, str]:
             "categorical_columns": categorical,
             "property_suffix": PROPERTY_SUFFIX,
             "parameters": params,
+            "lineage": lineage,
             "positive_class": 1,
             "probability_output": "predict_proba(X)[:, 1]",
             "decision_threshold": None,
@@ -190,7 +273,6 @@ def main() -> tuple[str, str]:
         tracker.log_metrics(metrics)
         tracker.log_manifest(manifest)
         tracker.log_report(metrics)
-        tracker.log_artifact(ARTIFACT_DIR / "model.pkl", artifact_path="serialization")
         model_info = tracker.log_model(
             model, name="model", input_example=X_train.head(5)
         )
@@ -212,6 +294,13 @@ def main() -> tuple[str, str]:
         (ARTIFACT_DIR / "registration.json").write_text(
             json.dumps(registration, indent=2), encoding="utf-8"
         )
+        for filename in (
+            "model.cbm",
+            "manifest.json",
+            "evaluation.json",
+            "registration.json",
+        ):
+            tracker.log_artifact(ARTIFACT_DIR / filename)
         logger.info(
             "Model registered: run_id=%s model=%s version=%s",
             run_id,

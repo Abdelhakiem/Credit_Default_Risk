@@ -1,0 +1,73 @@
+stages:
+  prepare:
+    cmd: uv run --locked python -m credit_default_risk.data
+
+    deps:
+      - data/raw/applications.csv
+      - data/raw/bureau.csv
+      - data/raw/credit_card_balance.csv
+      - data/raw/installments_payments.csv
+      - data/raw/previous_application.csv
+      - src/credit_default_risk/data.py
+      - src/credit_default_risk/config.py
+      - src/credit_default_risk/helper.py
+      - src/credit_default_risk/logging_conf.py
+      - pyproject.toml
+      - uv.lock
+
+    outs:
+      - data/interim/train.parquet
+      - data/interim/test.parquet
+
+  featurize:
+    cmd: uv run --locked python -m credit_default_risk.features
+
+    deps:
+      - data/interim/train.parquet
+      - data/interim/test.parquet
+      - src/credit_default_risk/features.py
+      - src/credit_default_risk/config.py
+      - src/credit_default_risk/helper.py
+      - src/credit_default_risk/logging_conf.py
+      - pyproject.toml
+      - uv.lock
+
+    outs:
+      - data/processed/train.parquet
+      - data/processed/test.parquet
+
+  train:
+    cmd: uv run --locked python -m credit_default_risk.train
+
+    deps:
+      - configs/training_params.json
+      - data/processed/train.parquet
+      - data/processed/test.parquet
+      - src/credit_default_risk/train.py
+      - src/credit_default_risk/features.py
+      - src/credit_default_risk/config.py
+      - src/credit_default_risk/helper.py
+      - src/credit_default_risk/mlflow_services.py
+      - src/credit_default_risk/logging_conf.py
+      - src/credit_default_risk/lineage.py
+      - data/raw/applications.csv
+      - data/raw/bureau.csv
+      - data/raw/credit_card_balance.csv
+      - data/raw/installments_payments.csv
+      - data/raw/previous_application.csv
+      - pyproject.toml
+      - uv.lock
+
+    outs:
+      - artifacts/catboost_final/model.cbm:
+          cache: false
+      - artifacts/catboost_final/model.pkl:
+          cache: false
+      - artifacts/catboost_final/manifest.json:
+          cache: false
+      - artifacts/catboost_final/registration.json:
+          cache: false
+
+    metrics:
+      - artifacts/catboost_final/evaluation.json:
+          cache: false

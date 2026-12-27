@@ -1,0 +1,5 @@
+{
+  "min_relative_ap_improvement": 0.02,
+  "max_absolute_roc_auc_drop": 0.01,
+  "max_relative_brier_increase": 0.05
+}
