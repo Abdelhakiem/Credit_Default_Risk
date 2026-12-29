@@ -1,5 +1,9 @@
 .git/
+.aws/
 .venv/
+.env
+.env.*
+!.env.example
 .pytest_cache/
 .ruff_cache/
 .coverage
@@ -11,6 +15,10 @@ data/
 tests/
 references/
 reports/
+artifacts/
+infra/
+*.pem
+*.key
 catboost_info/
 mlartifacts/
 mlruns/

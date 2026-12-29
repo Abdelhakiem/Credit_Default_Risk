@@ -22,3 +22,13 @@ output "models_release_url" {
   description = "Location of published model releases"
   value       = "s3://${aws_s3_bucket.storage["models"].id}/releases"
 }
+
+output "api_ecr_repository_arn" {
+  description = "ARN of the private API container repository"
+  value       = aws_ecr_repository.api.arn
+}
+
+output "api_ecr_repository_uri" {
+  description = "URI of the private API container repository"
+  value       = aws_ecr_repository.api.repository_url
+}

@@ -52,3 +52,21 @@ resource "aws_s3_bucket_server_side_encryption_configuration" "storage" {
     }
   }
 }
+
+resource "aws_ecr_repository" "api" {
+  name                 = "credit-risk-api"
+  image_tag_mutability = "IMMUTABLE"
+  force_delete         = false
+
+  encryption_configuration {
+    encryption_type = "AES256"
+  }
+
+  tags = {
+    Purpose = "api-container-images"
+  }
+
+  lifecycle {
+    prevent_destroy = true
+  }
+}

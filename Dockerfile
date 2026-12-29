@@ -11,9 +11,7 @@ RUN uv sync --locked --no-dev --no-editable
 FROM python:3.12-slim AS runtime
 RUN useradd --create-home --uid 1000 appuser
 COPY --from=builder /opt/venv /opt/venv
-COPY --chown=appuser:appuser artifacts/catboost_final/model.cbm \
-    artifacts/catboost_final/manifest.json \
-    artifacts/catboost_final/registration.json /app/models/
+RUN mkdir -p /app/models && chown appuser:appuser /app/models
 WORKDIR /app
 ENV PATH=/opt/venv/bin:$PATH \
     ARTIFACT_DIR=/app/models \

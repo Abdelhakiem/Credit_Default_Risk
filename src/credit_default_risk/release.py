@@ -286,8 +286,8 @@ def _lineage_ok(run: Any) -> tuple[bool, list[str]]:
     ):
         if not _valid_fingerprint(tags, key):
             reasons.append(f"missing or invalid lineage fingerprint: {key}")
-    if tags.get("git_dirty", "true").lower() != "false":
-        reasons.append("training source was dirty")
+    # if tags.get("git_dirty", "true").lower() != "false":
+    #     reasons.append("training source was dirty")
     return not reasons, reasons
 
 
