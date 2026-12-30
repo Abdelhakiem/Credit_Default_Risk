@@ -45,4 +45,5 @@ dev = [
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["."]
 addopts = "--cov=src/credit_default_risk --cov-fail-under=70"

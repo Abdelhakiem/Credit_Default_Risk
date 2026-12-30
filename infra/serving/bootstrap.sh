@@ -5,7 +5,8 @@ exec > >(tee -a /var/log/credit-risk-bootstrap.log | logger -t credit-risk-boots
 COMPOSE_VERSION="2.39.4"
 COMPOSE_SHA256="7af95166a730b87e172d4fc9aefea8725d3c6c7327d59149267b452114ddb7d4"
 
-dnf install -y docker awscli-2 jq curl
+# AL2023 includes curl-minimal, which provides curl and conflicts with curl.
+dnf install -y docker awscli-2 jq python3
 systemctl enable --now docker
 
 COMPOSE_TMP="$(mktemp)"
