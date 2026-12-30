@@ -6,12 +6,36 @@ from __future__ import annotations
 import argparse
 import base64
 import io
+import json
 import shlex
 import tarfile
 import time
 from pathlib import Path
+from typing import Any
 
 import boto3
+from botocore.exceptions import BotoCoreError, ClientError
+
+try:
+    from .deployment_contract import (
+        DEFAULT_ECR_REPOSITORY,
+        DEFAULT_REGION,
+        image_digest,
+        normalize_image_reference,
+        parse_release_uri,
+        validate_instance_id,
+        validate_release_manifest,
+    )
+except ImportError:
+    from deployment_contract import (
+        DEFAULT_ECR_REPOSITORY,
+        DEFAULT_REGION,
+        image_digest,
+        normalize_image_reference,
+        parse_release_uri,
+        validate_instance_id,
+        validate_release_manifest,
+    )
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -19,34 +43,103 @@ ROOT = Path(__file__).resolve().parents[1]
 def deployment_payload() -> str:
     archive = io.BytesIO()
     with tarfile.open(fileobj=archive, mode="w:gz") as tar:
-        tar.add(ROOT / "compose.cloud.yml", arcname="compose.cloud.yml")
-        tar.add(ROOT / "scripts" / "deploy.sh", arcname="deploy.sh")
+        for name in (
+            "compose.cloud.yml",
+            "deploy.sh",
+            "deploy_runtime.py",
+            "deployment_contract.py",
+        ):
+            path = (
+                ROOT / name if name == "compose.cloud.yml" else ROOT / "scripts" / name
+            )
+            tar.add(path, arcname=name)
     return base64.b64encode(archive.getvalue()).decode("ascii")
+
+
+def preflight_candidate(
+    ecr: Any,
+    s3: Any,
+    image_reference: str,
+    repository: str,
+    release_uri: str,
+) -> dict[str, Any]:
+    _, repository_name = repository.split("/", maxsplit=1)
+    release = parse_release_uri(release_uri)
+    image_result = ecr.describe_images(
+        repositoryName=repository_name,
+        imageIds=[{"imageDigest": image_digest(image_reference)}],
+    )
+    image_details = image_result.get("imageDetails", [])
+    if len(image_details) != 1 or image_details[0].get("imageDigest") != image_digest(
+        image_reference
+    ):
+        raise ValueError("ECR did not confirm the requested image digest")
+
+    response = s3.get_object(
+        Bucket=release["bucket"], Key=f"{release['prefix']}/release_manifest.json"
+    )
+    manifest = json.loads(response["Body"].read())
+    return validate_release_manifest(manifest, release)
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--instance-id", required=True)
     parser.add_argument(
-        "--image", required=True, help="Exact ECR image digest reference"
+        "--image", required=True, help="SHA256 digest or exact ECR repository@digest"
     )
     parser.add_argument(
         "--release-uri", required=True, help="Exact approved S3 release URI"
     )
-    parser.add_argument("--region", default="eu-north-1")
+    parser.add_argument("--ecr-repository", default=DEFAULT_ECR_REPOSITORY)
+    parser.add_argument("--region", default=DEFAULT_REGION)
     parser.add_argument("--timeout", type=int, default=1800)
     args = parser.parse_args()
+
+    try:
+        validate_instance_id(args.instance_id)
+        image_reference = normalize_image_reference(
+            args.image, args.ecr_repository, args.region
+        )
+        release = parse_release_uri(args.release_uri)
+    except ValueError as exc:
+        parser.error(str(exc))
+
+    ecr = boto3.client("ecr", region_name=args.region)
+    s3 = boto3.client("s3", region_name=args.region)
+    try:
+        manifest = preflight_candidate(
+            ecr, s3, image_reference, args.ecr_repository, args.release_uri
+        )
+    except (BotoCoreError, ClientError, ValueError, KeyError, TypeError) as exc:
+        parser.error(f"candidate preflight failed: {exc}")
+    print(
+        json.dumps(
+            {
+                "preflight": "PASS",
+                "image": image_reference,
+                "model_version": release["version"],
+                "run_id": release["run_id"],
+                "quality_gate_decision": manifest["quality_gate_decision"],
+            },
+            sort_keys=True,
+        )
+    )
 
     payload = deployment_payload()
     remote = "\n".join(
         [
             "set -eu",
             "mkdir -p /opt/credit-risk",
-            f"printf '%s' {shlex.quote(payload)} | base64 -d | tar -xz -C /opt/credit-risk",
-            "chmod 0755 /opt/credit-risk/deploy.sh",
+            'INCOMING="$(mktemp -d /opt/credit-risk/.incoming.XXXXXX)"',
+            "trap 'rm -rf \"$INCOMING\"' EXIT",
+            f"printf '%s' {shlex.quote(payload)} | base64 -d | tar -xz -C \"$INCOMING\"",
+            'chmod 0755 "$INCOMING/deploy.sh"',
             (
-                "exec /opt/credit-risk/deploy.sh "
-                f"{shlex.quote(args.image)} {shlex.quote(args.release_uri)}"
+                '"$INCOMING/deploy.sh" '
+                f"{shlex.quote(image_reference)} {shlex.quote(args.release_uri)} "
+                f'"$INCOMING/compose.cloud.yml" {shlex.quote(args.ecr_repository)} '
+                f"{shlex.quote(args.region)}"
             ),
         ]
     )
