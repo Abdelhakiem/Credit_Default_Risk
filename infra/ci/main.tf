@@ -119,6 +119,7 @@ data "aws_iam_policy_document" "build_permissions" {
     sid    = "PublishAndInspectProjectImage"
     effect = "Allow"
     actions = [
+      "ecr:BatchGetImage",
       "ecr:BatchCheckLayerAvailability",
       "ecr:CompleteLayerUpload",
       "ecr:DescribeImages",
