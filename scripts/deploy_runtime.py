@@ -15,9 +15,12 @@ import time
 import urllib.error
 import urllib.request
 from collections.abc import Callable
-from datetime import UTC, datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+
+# Amazon Linux 2023's system Python is 3.9; datetime.UTC requires Python 3.11.
+_UTC = timezone.utc  # noqa: UP017
 
 try:
     from .deployment_contract import (
@@ -374,7 +377,7 @@ class DeploymentRuntime:
             "compose_file": str(compose_file),
             "model_version": release["version"],
             "run_id": release["run_id"],
-            "deployed_at_utc": datetime.now(UTC).isoformat(),
+            "deployed_at_utc": datetime.now(_UTC).isoformat(),
         }
 
     def _read_previous(self, compose_file: Path) -> dict[str, Any] | None:
@@ -506,7 +509,7 @@ class DeploymentRuntime:
                 "compose_file": str(persistent_compose.resolve()),
                 "model_version": release["version"],
                 "run_id": release["run_id"],
-                "deployed_at_utc": datetime.now(UTC).isoformat(),
+                "deployed_at_utc": datetime.now(_UTC).isoformat(),
             }
 
             env = {"INFERENCE_IMAGE": image_ref, "MODEL_DIR": str(model_dir)}
