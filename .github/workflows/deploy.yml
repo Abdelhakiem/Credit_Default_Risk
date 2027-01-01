@@ -58,7 +58,7 @@ jobs:
           test -n "$AWS_REGION"
           test -n "$ECR_REPOSITORY"
           test -n "$EC2_INSTANCE_ID"
-          uv run --locked python -c 'from scripts.deploy_ssm import normalize_image_reference, validate_release_uri; import os; normalize_image_reference(os.environ["IMAGE_INPUT"], os.environ["ECR_REPOSITORY"], os.environ["AWS_REGION"]); validate_release_uri(os.environ["RELEASE_URI_INPUT"])'
+          uv run --locked python -c 'from scripts.deployment_contract import normalize_image_reference, validate_release_uri; import os; normalize_image_reference(os.environ["IMAGE_INPUT"], os.environ["ECR_REPOSITORY"], os.environ["AWS_REGION"]); validate_release_uri(os.environ["RELEASE_URI_INPUT"])'
 
       - name: Configure AWS credentials with OIDC
         uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4.3.1
