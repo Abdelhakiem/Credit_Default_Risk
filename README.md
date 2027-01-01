@@ -1,76 +1,131 @@
-# Credit Default Risk
+# Credit Default Risk — End-to-end MLOps
 
-This project estimates credit default probability with CatBoost. Its FastAPI service loads a trained model at startup and scores one applicant from 60 engineered features. The repository also contains data preparation, feature engineering, training, MLflow registration, and tests. The example request below uses synthetic values to show the input format.
+A portfolio MLOps project that estimates application default probability with CatBoost. It includes a versioned local training pipeline, MLflow tracking and registry, a manually approved release workflow, an AWS inference deployment workflow, application CI/CD, and local application metrics.
 
-## Three commands to a prediction
+The API consumes **60 engineered features**, not raw application/history tables. It returns a probability, not a lending decision. This is an educational prototype, not a validated banking production system.
 
-With Docker installed, run these commands in a terminal. The published image includes the model bundle, so no repository clone or training run is needed.
+> **Cloud status (1 January 2027):** The project’s AWS resources have been torn down. The S3 buckets (including Terraform state), ECR repository, GitHub OIDC provider and roles, and serving VPC/EC2 instance are deleted. The v6 release and its image are no longer available in AWS. The diagrams and cloud instructions below describe the implemented architecture and how it can be recreated; they do not describe a running deployment.
 
-```bash
-docker pull abdelhakiem/credit-default-risk-api:0.1.0
+## Reference architecture
+
+```mermaid
+flowchart LR
+  subgraph Local["Local development and training"]
+    D[Raw CSV files] --> P[DVC prepare and featurize]
+    P --> T[CatBoost training]
+    T --> M[MLflow registry]
+    M --- DB[(PostgreSQL)]
+    M --- O[(MinIO artifacts)]
+    M --> G[Quality gate and manual approval]
+    PR[Git and application source]
+    PM[Prometheus] --> GF[Grafana]
+  end
+  subgraph AWS["Former AWS deployment (currently torn down)"]
+    S[(S3 approved model releases)]
+    DV[(S3 DVC remote)]
+    ST[(S3 Terraform state)]
+    E[ECR immutable image]
+    EC[EC2 / Docker Compose / FastAPI]
+    CW[CloudWatch]
+    S --> EC
+    E --> EC
+    EC -. AWS EC2 service metrics .-> CW
+  end
+  PR --> CI[GitHub Actions CI and deploy]
+  CI -->|OIDC build| E
+  CI -->|OIDC and SSM Run Command| EC
+  G --> S
+  D -. planned remote upload .-> DV
+  EC -->|SSM tunnel: metrics| PM
 ```
 
-```bash
-docker run --rm -d --name credit-default-risk-api -p 8000:8000 abdelhakiem/credit-default-risk-api:0.1.0
-```
+The design kept MLflow and the Prometheus/Grafana stack on the developer machine. When deployed, EC2 served a pinned application image and a separate approved model bundle from S3; inference did not require the local MLflow server to be online.
+
+## Implemented in the repository
+
+| Area | Implementation and current state |
+|---|---|
+| ML pipeline | DVC prepare/featurize/train stages, deterministic splits and CatBoost validation/test evaluation are implemented. Raw files remain local; the DVC upload did not complete and its former bucket was deleted. |
+| Model lifecycle | Local MLflow integration, lineage, validation quality gate and approved-release publisher are implemented. The previously published v6 S3 release was deleted. |
+| Infrastructure and serving | Terraform roots, FastAPI, Docker and SSM deployment code remain. AWS infrastructure was removed; there is no live endpoint, ECR image or model release. |
+| CI/CD | GitHub workflows remain. Unit CI can run, but ECR publishing and deployment need the AWS stacks and GitHub variables recreated. |
+| Monitoring | Prometheus instrumentation and local Grafana provisioning remain. The monitoring containers and their data volumes were removed; there is no current cloud scrape target. |
+| Future work | Continuous training and advanced drift monitoring are conceptual topics, not implemented features. |
+
+## Quick start (local)
+
+Prerequisites: Python 3.12, Git, uv, Docker Engine/Desktop with Compose, and a DVC CLI with S3 support (`uv tool install 'dvc[s3]'`). Training requires the five authorized raw CSVs in `data/raw/`; they are not stored in Git. The DVC remote upload is incomplete, so a fresh checkout cannot yet rely on S3 to restore those files. Cloud operations also need AWS CLI v2, the Session Manager plugin and Terraform.
 
 ```bash
-curl --retry 10 --retry-connrefused --retry-delay 2 -sS http://localhost:8000/predict -H 'Content-Type: application/json' --data-binary @- <<'JSON'
-{"features":{
-  "NAME_CONTRACT_TYPE":"Cash loans","CODE_GENDER":"F","FLAG_OWN_CAR":0,"FLAG_OWN_REALTY":1,
-  "CNT_CHILDREN":1,"AMT_ANNUITY":25000,"AMT_GOODS_PRICE":450000,
-  "NAME_TYPE_SUITE":"Unaccompanied","NAME_EDUCATION_TYPE":"Secondary / secondary special",
-  "NAME_FAMILY_STATUS":"Married","NAME_HOUSING_TYPE":"House / apartment",
-  "REGION_POPULATION_RELATIVE":0.018,"DAYS_REGISTRATION":-5000,"DAYS_ID_PUBLISH":-2000,
-  "OWN_CAR_AGE":null,"FLAG_WORK_PHONE":0,"FLAG_CONT_MOBILE":1,"FLAG_PHONE":1,"FLAG_EMAIL":0,
-  "OCCUPATION_TYPE":"Laborers","CNT_FAM_MEMBERS":3,"REGION_RATING_CLIENT_W_CITY":2,
-  "REG_REGION_NOT_WORK_REGION":0,"REG_CITY_NOT_LIVE_CITY":0,"LIVE_CITY_NOT_WORK_CITY":0,
-  "ORGANIZATION_TYPE":"Business Entity Type 3","EXT_SOURCE_1":0.5,"EXT_SOURCE_2":0.6,
-  "EXT_SOURCE_3":0.4,"APARTMENTS_MEDI":0.1,"BASEMENTAREA_MEDI":0.05,
-  "COMMONAREA_MEDI":0.02,"FLOORSMAX_MEDI":0.2,"FLOORSMIN_MEDI":0.1,
-  "NONLIVINGAPARTMENTS_MEDI":0,"DEF_30_CNT_SOCIAL_CIRCLE":0,
-  "OBS_60_CNT_SOCIAL_CIRCLE":0,"AMT_REQ_CREDIT_BUREAU_HOUR":0,
-  "AMT_REQ_CREDIT_BUREAU_WEEK":0,"AMT_REQ_CREDIT_BUREAU_MON":0,
-  "AMT_REQ_CREDIT_BUREAU_QRT":0,"AMT_REQ_CREDIT_BUREAU_YEAR":1,
-  "NUM_DOCUMENTS":1,"BUREAU_NUM_CREDITS":2,"BUREAU_ACTIVE_CREDIT_COUNT":1,
-  "PREV_APPROVED_COUNT":1,"PREV_APPROVED_REQUESTED_AMT_SUM":200000,
-  "PREV_APPROVED_GRANTED_AMT_SUM":180000,"PREV_APPROVED_REQUESTED_AMT_MEAN":200000,
-  "PREV_APPROVED_REQUESTED_TO_GRANTED_RATIO_MEAN":1.11,"PREV_APPROVAL_RATE":1,
-  "CREDIT_CARD_AVG_UTILIZATION":0.25,"CREDIT_CARD_AVG_BALANCE":5000,
-  "INSTALLMENT_LATE_PAYMENT_RATE":0,"AGE_YEARS":35,"EMPLOYMENT_YEARS":5,
-  "CREDIT_TO_INCOME_RATIO":2,"ANNUITY_TO_INCOME_RATIO":0.12,
-  "GOODS_TO_CREDIT_RATIO":0.9,"CREDIT_TO_ANNUITY_RATIO":18
-}}
-JSON
+git clone https://github.com/Abdelhakiem/Credit_Default_Risk.git
+cd Credit_Default_Risk
+uv sync --locked --extra dev
+uv run --locked ruff check src/credit_default_risk scripts tests
+uv run --locked pytest
 ```
 
-The response includes `default_probability` between 0 and 1, `model_version`, `review_flag`, and `decision_threshold`. The last two are currently `null` because no decision threshold is configured. The API expects engineered features, not raw application or history rows. Stop the container with `docker stop credit-default-risk-api`.
+The test configuration enforces a 70% coverage floor. No AWS resources are required for ordinary unit testing.
 
-## Repository tree
+### Run a model locally
+
+Place `model.cbm` and its matching `manifest.json` in `artifacts/catboost_final/`. `registration.json` is optional and supplies the displayed model version when present. The current API image **does not contain a model**.
+
+```bash
+MODEL_SOURCE=local uv run --locked uvicorn credit_default_risk.api.main:app \
+  --host 127.0.0.1 --port 8000 --workers 1
+```
+
+Or train the model first using [the training and release guide](docs/model-lifecycle.md).
+
+```bash
+curl -fsS http://127.0.0.1:8000/health
+curl -fsS http://127.0.0.1:8000/metadata
+```
+
+Interactive documentation: <http://127.0.0.1:8000/docs>. A `503` from health means a model is not loaded, even if the process is running.
+
+## API
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/health` | Model readiness |
+| GET | `/metadata` | Loaded model version, feature count, threshold |
+| POST | `/predict` | Score one feature record |
+| POST | `/predict/batch` | Score multiple records |
+| GET | `/metrics` | Prometheus exposition |
+
+See [synthetic inference example](docs/inference-example.md) for a complete request. The response includes `default_probability`, `model_version`, `review_flag` and `decision_threshold`. The latter two can both be null when the model has no approved threshold.
+
+## Cloud deployment and monitoring
+
+- Cloud steps require reprovisioning the deleted AWS infrastructure and republishing an approved model release and application image.
+- [Infrastructure and deployment runbook](infra/README.MD): AWS authentication, Terraform dependency order, ECR/SSM, GitHub Actions, rollback, stop/start and costs.
+- [Model lifecycle](docs/model-lifecycle.md): DVC, MLflow, validation gates and model releases.
+- [Local monitoring](monitoring/README.md): secure SSM forwarding, Prometheus and Grafana.
+- [Verification and future roadmap](docs/project-status.md): evidence, limitations and deferred work.
+
+## Repository layout
 
 ```text
-.
-├── Dockerfile                 # API image and bundled model
-├── .dockerignore              # Docker build exclusions
-├── compose.yml                # Local API service
-├── pyproject.toml             # Python project and dependencies
-├── uv.lock                    # Locked dependencies
-├── src/credit_default_risk/
-│   ├── api/
-│   │   ├── main.py            # Endpoints and startup
-│   │   └── schemas.py         # Request and response models
-│   ├── config.py              # Environment settings
-│   ├── data.py                # Data split and preparation
-│   ├── features.py            # Feature engineering
-│   ├── train.py               # Training and registration
-│   ├── predict.py             # Inference
-│   ├── helper.py              # Shared helpers
-│   └── logging_conf.py        # JSON logging
-├── tests/                     # Unit and API tests
-├── data/                      # Data files (ignored by Git)
-├── artifacts/catboost_final/  # Local model bundle (ignored by Git)
-├── notebooks/                 # Research
-└── reports/                   # Evaluation outputs
+src/credit_default_risk/   Data, features, training, inference, release and metrics
+tests/                    Unit and API tests
+configs/                  Versioned model parameters and quality gate
+data/raw/*.dvc             Raw dataset pointers (not raw data)
+dvc.yaml / dvc.lock        Training pipeline and dependency fingerprints
+infra/                    Terraform bootstrap, storage, serving and CI stacks
+scripts/                  ECR publishing and transactional SSM deployment
+.github/workflows/        CI, image publication and manual deployment
+compose.yml               Local MLflow, PostgreSQL, MinIO and development API
+compose.cloud.yml         AWS inference-only service
+compose.monitoring.yml    Local metrics stack
+monitoring/                Scrape configuration and Grafana dashboard
+reports/                  Historical experiment/evaluation reports
 ```
 
-When running the API directly from the repository, it uses the bundled model in `artifacts/catboost_final` by default and does not need MLflow running. Set `MODEL_SOURCE=registry` in `.env` to load the `champion` model from MLflow; in that mode, start the services with `docker compose up` first.
+## Security and limitations
+
+The former deployment had no public inference endpoint. Cloud access used IAM-authorized SSM sessions, and the EC2 instance had no inbound security-group rules. Short-lived AWS credentials, restricted IAM roles, explicit release approval, artifact checksum verification and immutable ECR tags were part of the deployment design. These resources must be recreated before those controls are active again.
+
+The AWS configuration is tailored to the project owner's account; forks must review account IDs, bucket names, backend keys, repository identity and permissions before provisioning. Do not commit cloud credentials, environment files, Terraform state, raw datasets or model artifacts.
+
+The previous deployment used a single instance and could incur downtime during container replacement. Local monitoring pauses when the laptop or tunnel is offline. Credit-risk fairness, regulatory controls, threshold approval, external validation and production resilience require further work.
