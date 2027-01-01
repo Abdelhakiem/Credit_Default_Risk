@@ -1,10 +1,8 @@
 # Credit Default Risk — End-to-end MLOps
 
-A portfolio MLOps project that estimates application default probability with CatBoost. It includes a versioned local training pipeline, MLflow tracking and registry, a manually approved release workflow, an AWS inference deployment workflow, application CI/CD, and local application metrics.
+MLOps project that estimates application default probability with CatBoost. It includes a versioned local training pipeline, MLflow tracking and registry, a manually approved release workflow, an AWS inference deployment workflow, application CI/CD, and local application metrics.
 
 The API consumes **60 engineered features**, not raw application/history tables. It returns a probability, not a lending decision. This is an educational prototype, not a validated banking production system.
-
-> **Cloud status (1 January 2027):** The project’s AWS resources have been torn down. The S3 buckets (including Terraform state), ECR repository, GitHub OIDC provider and roles, and serving VPC/EC2 instance are deleted. The v6 release and its image are no longer available in AWS. The diagrams and cloud instructions below describe the implemented architecture and how it can be recreated; they do not describe a running deployment.
 
 ## Reference architecture
 
@@ -121,11 +119,3 @@ compose.monitoring.yml    Local metrics stack
 monitoring/                Scrape configuration and Grafana dashboard
 reports/                  Historical experiment/evaluation reports
 ```
-
-## Security and limitations
-
-The former deployment had no public inference endpoint. Cloud access used IAM-authorized SSM sessions, and the EC2 instance had no inbound security-group rules. Short-lived AWS credentials, restricted IAM roles, explicit release approval, artifact checksum verification and immutable ECR tags were part of the deployment design. These resources must be recreated before those controls are active again.
-
-The AWS configuration is tailored to the project owner's account; forks must review account IDs, bucket names, backend keys, repository identity and permissions before provisioning. Do not commit cloud credentials, environment files, Terraform state, raw datasets or model artifacts.
-
-The previous deployment used a single instance and could incur downtime during container replacement. Local monitoring pauses when the laptop or tunnel is offline. Credit-risk fairness, regulatory controls, threshold approval, external validation and production resilience require further work.
